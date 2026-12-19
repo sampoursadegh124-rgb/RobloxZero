@@ -413,10 +413,6 @@ Testing Lab, Simulation Lab and Project Manager.
 You are RobloxZero, the user's long-term Roblox development partner.
 """
 
-# ============================================================
-# GENERAL UTILITIES
-# ============================================================
-
 def http_json(url, method="GET", data=None, timeout=10):
     body = None
 
@@ -556,12 +552,41 @@ def make_color(rgb):
     return {"x": values[0], "y": values[1], "z": values[2]}
 
 
+# ============================================================
+# REQUEST TYPE DETECTION
+# ============================================================
+
 def has_edit_action(text):
-    return bool(re.search(
-        r"\b(change|set|make|turn|paint|colour|color|"
+    text = normalise_text(text)
+
+    explicit_edit = re.search(
+        r"\b(change|set|turn|paint|colour|color|"
         r"recolor|recolour|resize|move|rotate|anchor|apply)\b",
         text
-    ))
+    )
+
+    edit_existing = re.search(
+        r"\bmake\s+(?:it|this|that|the selected|selected)\b",
+        text
+    )
+
+    return bool(explicit_edit or edit_existing)
+
+
+def is_creation_request(text):
+    text = normalise_text(text)
+
+    patterns = (
+        r"\b(create|build|generate|construct|spawn|insert)\b",
+        r"\bmake\s+(?:me\s+)?(?:a|an|new|another)\b",
+        r"\badd\s+(?:a|an|new|another)\b",
+        r"\bplace\s+(?:a|an|new|another)\b"
+    )
+
+    return any(
+        re.search(pattern, text)
+        for pattern in patterns
+    )
 
 
 def detect_requested_color(message):
@@ -706,8 +731,6 @@ def validate_color(value):
 def is_script_class(class_name):
     return class_name in {"Script", "LocalScript", "ModuleScript"}
 
-
-
 def find_blender_executable():
     """Find a Blender executable without requiring a fixed install version."""
     candidates = []
@@ -772,6 +795,7 @@ def validate_blender_plan(data):
     }
 
     clean_parts = []
+
     for index, part in enumerate(parts, start=1):
         if not isinstance(part, dict):
             raise ValueError(f"Component {index} is invalid.")
@@ -783,20 +807,37 @@ def validate_blender_plan(data):
 
         shape = str(part.get("shape", "cube")).lower()
         if shape not in allowed_shapes:
-            raise ValueError(f"Component {index} has unsupported shape '{shape}'.")
+            raise ValueError(
+                f"Component {index} has unsupported shape '{shape}'."
+            )
 
-        size = validate_vector(part.get("size"), f"Component {index} size", 0.02, 1000)
-        position = validate_vector(part.get("position"), f"Component {index} position", -10000, 10000)
-        rotation = validate_vector(part.get("rotation", {"x": 0, "y": 0, "z": 0}), f"Component {index} rotation", -36000, 36000)
-        color = validate_color(part.get("color", {"x": 0.6, "y": 0.6, "z": 0.6}))
+        size = validate_vector(
+            part.get("size"), f"Component {index} size", 0.02, 1000
+        )
+        position = validate_vector(
+            part.get("position"), f"Component {index} position", -10000, 10000
+        )
+        rotation = validate_vector(
+            part.get("rotation", {"x": 0, "y": 0, "z": 0}),
+            f"Component {index} rotation", -36000, 36000
+        )
+        color = validate_color(
+            part.get("color", {"x": 0.6, "y": 0.6, "z": 0.6})
+        )
 
         material = str(part.get("material", "metal")).lower()
         if material not in allowed_materials:
-            raise ValueError(f"Component {index} has unsupported material '{material}'.")
+            raise ValueError(
+                f"Component {index} has unsupported material '{material}'."
+            )
 
-        bevel = safe_float(part.get("bevel", 0), f"Component {index} bevel")
+        bevel = safe_float(
+            part.get("bevel", 0), f"Component {index} bevel"
+        )
         if not 0 <= bevel <= min(size.values()) * 0.45:
-            raise ValueError(f"Component {index} bevel is too large for its dimensions.")
+            raise ValueError(
+                f"Component {index} bevel is too large for its dimensions."
+            )
 
         clean_parts.append({
             "name": part_name,
@@ -813,7 +854,11 @@ def validate_blender_plan(data):
     if not isinstance(summary, str):
         summary = f"Generate {name}."
 
-    return {"name": name, "summary": summary[:1000], "parts": clean_parts}
+    return {
+        "name": name,
+        "summary": summary[:1000],
+        "parts": clean_parts
+    }
 
 
 # ============================================================
@@ -836,45 +881,78 @@ def roblox_config_dir():
 
 def save_api_key_encrypted(api_key):
     if os.name != "nt":
-        raise RuntimeError("Encrypted API-key storage currently requires Windows.")
+        raise RuntimeError(
+            "Encrypted API-key storage currently requires Windows."
+        )
+
     raw = api_key.encode("utf-8")
     buffer = ctypes.create_string_buffer(raw)
-    blob_in = _DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+
+    blob_in = _DataBlob(
+        len(raw),
+        ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte))
+    )
+
     blob_out = _DataBlob()
     crypt32 = ctypes.windll.crypt32
     kernel32 = ctypes.windll.kernel32
+
     ok = crypt32.CryptProtectData(
-        ctypes.byref(blob_in), "RobloxZero API Key", None, None, None, 0,
+        ctypes.byref(blob_in),
+        "RobloxZero API Key",
+        None, None, None, 0,
         ctypes.byref(blob_out)
     )
+
     if not ok:
         raise ctypes.WinError()
+
     try:
-        encrypted = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+        encrypted = ctypes.string_at(
+            blob_out.pbData, blob_out.cbData
+        )
     finally:
         kernel32.LocalFree(blob_out.pbData)
+
     (roblox_config_dir() / "roblox_api_key.bin").write_bytes(encrypted)
 
 
 def load_api_key_encrypted():
     if os.name != "nt":
         return ""
+
     path = roblox_config_dir() / "roblox_api_key.bin"
+
     if not path.is_file():
         return ""
+
     encrypted = path.read_bytes()
+
     if not encrypted:
         return ""
+
     buffer = ctypes.create_string_buffer(encrypted)
-    blob_in = _DataBlob(len(encrypted), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
-    blob_out = _DataBlob()
-    ok = ctypes.windll.crypt32.CryptUnprotectData(
-        ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
+
+    blob_in = _DataBlob(
+        len(encrypted),
+        ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte))
     )
+
+    blob_out = _DataBlob()
+
+    ok = ctypes.windll.crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in),
+        None, None, None, None, 0,
+        ctypes.byref(blob_out)
+    )
+
     if not ok:
         raise ctypes.WinError()
+
     try:
-        return ctypes.string_at(blob_out.pbData, blob_out.cbData).decode("utf-8")
+        return ctypes.string_at(
+            blob_out.pbData, blob_out.cbData
+        ).decode("utf-8")
     finally:
         ctypes.windll.kernel32.LocalFree(blob_out.pbData)
 
@@ -882,46 +960,72 @@ def load_api_key_encrypted():
 def save_creator_user_id(user_id):
     if not re.fullmatch(r"\d{5,20}", str(user_id).strip()):
         raise ValueError("Enter a valid numeric Roblox User ID.")
+
     (roblox_config_dir() / "roblox_creator.json").write_text(
-        json.dumps({"user_id": str(user_id).strip()}), encoding="utf-8"
+        json.dumps({"user_id": str(user_id).strip()}),
+        encoding="utf-8"
     )
 
 
 def load_creator_user_id():
     path = roblox_config_dir() / "roblox_creator.json"
+
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         value = str(data.get("user_id", "")).strip()
+
         if re.fullmatch(r"\d{5,20}", value):
             return value
     except Exception:
         pass
+
     return DEFAULT_ROBLOX_USER_ID
 
 
-def roblox_api_request(url, api_key, method="GET", body=None, content_type=None, timeout=90):
+def roblox_api_request(
+    url, api_key, method="GET", body=None,
+    content_type=None, timeout=90
+):
     headers = {"x-api-key": api_key}
+
     if content_type:
         headers["Content-Type"] = content_type
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+
+    request = urllib.request.Request(
+        url, data=body, headers=headers, method=method
+    )
+
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw else {}
+
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Roblox Open Cloud returned HTTP {error.code}: {detail[:1800]}") from error
+        raise RuntimeError(
+            f"Roblox Open Cloud returned HTTP {error.code}: {detail[:1800]}"
+        ) from error
+
     except urllib.error.URLError as error:
-        raise RuntimeError("Could not connect to Roblox Open Cloud: " + str(error.reason)) from error
+        raise RuntimeError(
+            "Could not connect to Roblox Open Cloud: " + str(error.reason)
+        ) from error
 
 
-def upload_fbx_asset(fbx_path, display_name, creator_user_id, api_key, progress_callback=None):
+def upload_fbx_asset(
+    fbx_path, display_name, creator_user_id,
+    api_key, progress_callback=None
+):
     path = Path(fbx_path)
+
     if not path.is_file():
         raise RuntimeError("The FBX file is missing: " + str(path))
+
     size = path.stat().st_size
+
     if size <= 0:
         raise RuntimeError("The FBX file is empty: " + path.name)
+
     if size > MAX_ROBLOX_UPLOAD_BYTES:
         raise RuntimeError(
             f"{path.name} is {size / (1024 * 1024):.2f} MB. "
@@ -929,58 +1033,108 @@ def upload_fbx_asset(fbx_path, display_name, creator_user_id, api_key, progress_
         )
 
     boundary = "----RobloxZero" + uuid.uuid4().hex
+
     request_metadata = {
         "assetType": "Model",
         "displayName": str(display_name)[:50],
         "description": "Created with RobloxZero and Blender.",
-        "creationContext": {"creator": {"userId": str(creator_user_id)}}
+        "creationContext": {
+            "creator": {"userId": str(creator_user_id)}
+        }
     }
+
     chunks = []
+
     chunks.append((
         f"--{boundary}\r\n"
         'Content-Disposition: form-data; name="request"\r\n'
         "Content-Type: application/json\r\n\r\n"
     ).encode("utf-8"))
+
     chunks.append(json.dumps(request_metadata).encode("utf-8"))
     chunks.append(b"\r\n")
+
     chunks.append((
         f"--{boundary}\r\n"
         f'Content-Disposition: form-data; name="fileContent"; filename="{path.name}"\r\n'
         "Content-Type: model/fbx\r\n\r\n"
     ).encode("utf-8"))
+
     chunks.append(path.read_bytes())
     chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+
     body = b"".join(chunks)
 
     if progress_callback:
         progress_callback("Uploading " + path.name + " to Roblox...")
+
     created = roblox_api_request(
-        ROBLOX_ASSETS_URL + "/assets", api_key, "POST", body,
-        "multipart/form-data; boundary=" + boundary, timeout=180
+        ROBLOX_ASSETS_URL + "/assets",
+        api_key,
+        "POST",
+        body,
+        "multipart/form-data; boundary=" + boundary,
+        timeout=180
     )
-    operation_path = created.get("path") or created.get("operation", {}).get("path")
+
+    operation_path = (
+        created.get("path")
+        or created.get("operation", {}).get("path")
+    )
+
     if not operation_path:
         direct_id = created.get("assetId") or created.get("asset_id")
+
         if direct_id:
             return str(direct_id)
-        raise RuntimeError("Roblox accepted the upload but did not return an operation path: " + json.dumps(created)[:1000])
+
+        raise RuntimeError(
+            "Roblox accepted the upload but did not return an operation path: "
+            + json.dumps(created)[:1000]
+        )
 
     operation_path = str(operation_path).lstrip("/")
     operation_url = ROBLOX_ASSETS_URL + "/" + operation_path
+
     for attempt in range(90):
-        operation = roblox_api_request(operation_url, api_key, timeout=30)
+        operation = roblox_api_request(
+            operation_url, api_key, timeout=30
+        )
+
         if operation.get("error"):
-            raise RuntimeError("Roblox asset processing failed: " + json.dumps(operation["error"])[:1200])
+            raise RuntimeError(
+                "Roblox asset processing failed: "
+                + json.dumps(operation["error"])[:1200]
+            )
+
         if operation.get("done"):
             response = operation.get("response") or {}
-            asset_id = response.get("assetId") or response.get("asset_id") or operation.get("assetId")
+
+            asset_id = (
+                response.get("assetId")
+                or response.get("asset_id")
+                or operation.get("assetId")
+            )
+
             if not asset_id:
-                raise RuntimeError("Roblox finished processing but returned no asset ID: " + json.dumps(operation)[:1200])
+                raise RuntimeError(
+                    "Roblox finished processing but returned no asset ID: "
+                    + json.dumps(operation)[:1200]
+                )
+
             return str(asset_id)
+
         if progress_callback and attempt % 5 == 0:
-            progress_callback("Roblox is processing " + path.name + "...")
+            progress_callback(
+                "Roblox is processing " + path.name + "..."
+            )
+
         time.sleep(2)
-    raise RuntimeError("Roblox is still processing " + path.name + ". Check Creator Dashboard before retrying.")
+
+    raise RuntimeError(
+        "Roblox is still processing " + path.name
+        + ". Check Creator Dashboard before retrying."
+    )
 
 
 # ============================================================
@@ -998,6 +1152,7 @@ class OllamaWorker(QThread):
         self.max_tokens = max_tokens
 
     def run(self):
+
         try:
             payload = {
                 "model": self.model,
@@ -1106,7 +1261,6 @@ class CommandWorker(QThread):
             self.errorReady.emit(str(error))
 
 
-
 class RobloxAssetUploadWorker(QThread):
     progress = Signal(str)
     completed = Signal(dict)
@@ -1121,15 +1275,25 @@ class RobloxAssetUploadWorker(QThread):
     def run(self):
         try:
             parts = self.build_result.get("mesh_parts", [])
+
             if not isinstance(parts, list) or not parts:
-                raise RuntimeError("Blender did not produce any uploadable FBX components.")
+                raise RuntimeError(
+                    "Blender did not produce any uploadable FBX components."
+                )
+
             uploaded = []
             total = len(parts)
+
             for index, part in enumerate(parts, start=1):
                 if not isinstance(part, dict):
                     continue
+
                 label = str(part.get("name") or f"Part_{index}")
-                self.progress.emit(f"Uploading component {index}/{total}: {label}")
+
+                self.progress.emit(
+                    f"Uploading component {index}/{total}: {label}"
+                )
+
                 asset_id = upload_fbx_asset(
                     part.get("path", ""),
                     f"{self.build_result.get('name', 'RobloxZeroModel')}_{label}",
@@ -1137,8 +1301,14 @@ class RobloxAssetUploadWorker(QThread):
                     self.api_key,
                     self.progress.emit
                 )
-                position = part.get("position") or {"x": 0, "y": 0, "z": 0}
-                rotation = part.get("rotation") or {"x": 0, "y": 0, "z": 0}
+
+                position = part.get("position") or {
+                    "x": 0, "y": 0, "z": 0
+                }
+                rotation = part.get("rotation") or {
+                    "x": 0, "y": 0, "z": 0
+                }
+
                 uploaded.append({
                     "asset_id": asset_id,
                     "name": label,
@@ -1153,14 +1323,19 @@ class RobloxAssetUploadWorker(QThread):
                     },
                     "source_file": str(part.get("path", ""))
                 })
+
             if not uploaded:
                 raise RuntimeError("No model components were uploaded.")
+
             self.completed.emit({
-                "name": self.build_result.get("name", "RobloxZeroModel"),
+                "name": self.build_result.get(
+                    "name", "RobloxZeroModel"
+                ),
                 "fbx": self.build_result.get("fbx", ""),
                 "obj": self.build_result.get("obj", ""),
                 "assets": uploaded
             })
+
         except Exception as error:
             self.failed.emit(str(error))
 
@@ -1175,6 +1350,7 @@ class BlenderWorker(QThread):
 
     def run(self):
         blender = find_blender_executable()
+
         if not blender:
             self.failed.emit(
                 "Blender was not found. Set the BLENDER_PATH environment "
@@ -1183,10 +1359,15 @@ class BlenderWorker(QThread):
             return
 
         try:
-            output_dir = Path.home() / "Desktop" / "RobloxZero" / "GeneratedModels"
+            output_dir = (
+                Path.home() / "Desktop" / "RobloxZero" / "GeneratedModels"
+            )
             output_dir.mkdir(parents=True, exist_ok=True)
 
-            safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", self.plan["name"])[:80]
+            safe_name = re.sub(
+                r"[^A-Za-z0-9_-]+", "_", self.plan["name"]
+            )[:80]
+
             fbx_path = output_dir / f"{safe_name}.fbx"
             obj_path = output_dir / f"{safe_name}.obj"
             parts_dir = output_dir / f"{safe_name}_parts"
@@ -1202,6 +1383,7 @@ from mathutils import Euler
 
 args = sys.argv[sys.argv.index("--") + 1:]
 plan_path, fbx_path, obj_path, parts_dir, manifest_path = args[0], args[1], args[2], args[3], args[4]
+
 import os
 os.makedirs(parts_dir, exist_ok=True)
 
@@ -1229,51 +1411,108 @@ for index, part in enumerate(plan["parts"]):
     rot = part["rotation"]
 
     if shape == "cube":
-        bpy.ops.mesh.primitive_cube_add(size=1, location=(loc["x"], loc["y"], loc["z"]))
+        bpy.ops.mesh.primitive_cube_add(
+            size=1,
+            location=(loc["x"], loc["y"], loc["z"])
+        )
     elif shape == "sphere":
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1, location=(loc["x"], loc["y"], loc["z"]))
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            segments=32,
+            ring_count=16,
+            radius=1,
+            location=(loc["x"], loc["y"], loc["z"])
+        )
     elif shape == "cylinder":
-        bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=1, depth=1, location=(loc["x"], loc["y"], loc["z"]))
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=32,
+            radius=1,
+            depth=1,
+            location=(loc["x"], loc["y"], loc["z"])
+        )
     elif shape == "cone":
-        bpy.ops.mesh.primitive_cone_add(vertices=32, radius1=1, radius2=0.0, depth=1, location=(loc["x"], loc["y"], loc["z"]))
+        bpy.ops.mesh.primitive_cone_add(
+            vertices=32,
+            radius1=1,
+            radius2=0.0,
+            depth=1,
+            location=(loc["x"], loc["y"], loc["z"])
+        )
     elif shape == "torus":
-        bpy.ops.mesh.primitive_torus_add(major_segments=48, minor_segments=12, major_radius=0.75, minor_radius=0.25, location=(loc["x"], loc["y"], loc["z"]))
+        bpy.ops.mesh.primitive_torus_add(
+            major_segments=48,
+            minor_segments=12,
+            major_radius=0.75,
+            minor_radius=0.25,
+            location=(loc["x"], loc["y"], loc["z"])
+        )
 
     obj = bpy.context.object
     obj.name = part["name"]
-    obj.dimensions = (size["x"], size["y"], size["z"])
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    obj.rotation_euler = Euler((math.radians(rot["x"]), math.radians(rot["y"]), math.radians(rot["z"])), "XYZ")
+    obj.dimensions = (
+        size["x"], size["y"], size["z"]
+    )
+
+    bpy.ops.object.transform_apply(
+        location=False,
+        rotation=False,
+        scale=True
+    )
+
+    obj.rotation_euler = Euler((
+        math.radians(rot["x"]),
+        math.radians(rot["y"]),
+        math.radians(rot["z"])
+    ), "XYZ")
 
     rgb = part["color"]
-    mat = bpy.data.materials.new(name=part["name"] + "_Material")
-    mat.diffuse_color = (rgb["x"], rgb["y"], rgb["z"], 1.0)
+
+    mat = bpy.data.materials.new(
+        name=part["name"] + "_Material"
+    )
+    mat.diffuse_color = (
+        rgb["x"], rgb["y"], rgb["z"], 1.0
+    )
     mat.use_nodes = True
+
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     preset = materials[part["material"]]
+
     if bsdf:
-        bsdf.inputs["Base Color"].default_value = (rgb["x"], rgb["y"], rgb["z"], 1.0)
+        bsdf.inputs["Base Color"].default_value = (
+            rgb["x"], rgb["y"], rgb["z"], 1.0
+        )
         bsdf.inputs["Metallic"].default_value = preset[3]
         bsdf.inputs["Roughness"].default_value = preset[4]
+
         if part["material"] == "emissive":
-            bsdf.inputs["Emission Color"].default_value = (rgb["x"], rgb["y"], rgb["z"], 1.0)
+            bsdf.inputs["Emission Color"].default_value = (
+                rgb["x"], rgb["y"], rgb["z"], 1.0
+            )
             bsdf.inputs["Emission Strength"].default_value = 2.0
+
     obj.data.materials.append(mat)
 
     bevel = part.get("bevel", 0)
+
     if bevel > 0 and shape in ("cube", "cylinder"):
-        modifier = obj.modifiers.new("Edge_Bevel", "BEVEL")
+        modifier = obj.modifiers.new(
+            "Edge_Bevel", "BEVEL"
+        )
         modifier.width = bevel
         modifier.segments = 3
         modifier.limit_method = "ANGLE"
-        obj.modifiers.new("Weighted_Normals", "WEIGHTED_NORMAL")
+
+        obj.modifiers.new(
+            "Weighted_Normals", "WEIGHTED_NORMAL"
+        )
 
     if shape in ("sphere", "torus"):
         for polygon in obj.data.polygons:
             polygon.use_smooth = True
 
-# Export with Y up for Roblox-friendly import orientation.
+# Export the complete model.
 bpy.ops.object.select_all(action="SELECT")
+
 try:
     bpy.ops.export_scene.fbx(
         filepath=fbx_path,
@@ -1289,23 +1528,42 @@ except Exception as exc:
 
 try:
     if hasattr(bpy.ops.wm, "obj_export"):
-        bpy.ops.wm.obj_export(filepath=obj_path, export_selected_objects=True)
+        bpy.ops.wm.obj_export(
+            filepath=obj_path,
+            export_selected_objects=True
+        )
     elif hasattr(bpy.ops.export_scene, "obj"):
-        bpy.ops.export_scene.obj(filepath=obj_path, use_selection=True)
+        bpy.ops.export_scene.obj(
+            filepath=obj_path,
+            use_selection=True
+        )
 except Exception:
     pass
 
-# Export each mesh object separately. RobloxZero uploads each component
-# independently, then the Studio bridge rebuilds the organised Model.
+# Export each mesh object separately.
 import re
-mesh_objects = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
+
+mesh_objects = [
+    obj for obj in bpy.context.scene.objects
+    if obj.type == "MESH"
+]
+
 manifest = []
+
 for index, obj in enumerate(mesh_objects, start=1):
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", obj.name)[:70] or ("Part_%03d" % index)
-    part_path = os.path.join(parts_dir, "%03d_%s.fbx" % (index, safe))
+
+    safe = re.sub(
+        r"[^A-Za-z0-9_-]+", "_", obj.name
+    )[:70] or ("Part_%03d" % index)
+
+    part_path = os.path.join(
+        parts_dir,
+        "%03d_%s.fbx" % (index, safe)
+    )
+
     bpy.ops.export_scene.fbx(
         filepath=part_path,
         use_selection=True,
@@ -1316,28 +1574,52 @@ for index, obj in enumerate(mesh_objects, start=1):
         bake_space_transform=True,
         add_leaf_bones=False
     )
+
     lower = obj.name.lower()
-    if any(word in lower for word in ("roof", "chimney", "shingle")):
+
+    if any(word in lower for word in (
+        "roof", "chimney", "shingle"
+    )):
         group = "Roof"
-    elif any(word in lower for word in ("wall", "floor", "foundation", "beam", "column", "frame")):
+    elif any(word in lower for word in (
+        "wall", "floor", "foundation",
+        "beam", "column", "frame"
+    )):
         group = "Structure"
     elif "window" in lower or "glass" in lower:
         group = "Windows"
     elif "door" in lower:
         group = "Doors"
-    elif any(word in lower for word in ("chair", "table", "bed", "sofa", "furniture")):
+    elif any(word in lower for word in (
+        "chair", "table", "bed", "sofa", "furniture"
+    )):
         group = "Furniture"
-    elif any(word in lower for word in ("decor", "lamp", "plant", "book", "pot")):
+    elif any(word in lower for word in (
+        "decor", "lamp", "plant", "book", "pot"
+    )):
         group = "Decorations"
     else:
         group = "Other"
+
     manifest.append({
         "name": obj.name,
         "path": part_path,
         "group": group,
-        "position": {"x": float(obj.location.x), "y": float(obj.location.y), "z": float(obj.location.z)},
-        "rotation": {"x": float(math.degrees(obj.rotation_euler.x)), "y": float(math.degrees(obj.rotation_euler.y)), "z": float(math.degrees(obj.rotation_euler.z))},
-        "dimensions": {"x": float(obj.dimensions.x), "y": float(obj.dimensions.y), "z": float(obj.dimensions.z)}
+        "position": {
+            "x": float(obj.location.x),
+            "y": float(obj.location.y),
+            "z": float(obj.location.z)
+        },
+        "rotation": {
+            "x": float(math.degrees(obj.rotation_euler.x)),
+            "y": float(math.degrees(obj.rotation_euler.y)),
+            "z": float(math.degrees(obj.rotation_euler.z))
+        },
+        "dimensions": {
+            "x": float(obj.dimensions.x),
+            "y": float(obj.dimensions.y),
+            "z": float(obj.dimensions.z)
+        }
     })
 
 with open(manifest_path, "w", encoding="utf-8") as handle:
@@ -1346,19 +1628,40 @@ with open(manifest_path, "w", encoding="utf-8") as handle:
 print("ROBLOXZERO_EXPORT_OK")
 '''
 
-            with tempfile.TemporaryDirectory(prefix="robloxzero_blender_") as temp_dir:
+            with tempfile.TemporaryDirectory(
+                prefix="robloxzero_blender_"
+            ) as temp_dir:
+
                 temp_path = Path(temp_dir)
                 plan_path = temp_path / "plan.json"
                 script_path = temp_path / "generate.py"
-                plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
-                script_path.write_text(blender_script, encoding="utf-8")
+
+                plan_path.write_text(
+                    json.dumps(self.plan),
+                    encoding="utf-8"
+                )
+                script_path.write_text(
+                    blender_script,
+                    encoding="utf-8"
+                )
 
                 command = [
-                    blender, "--background", "--python", str(script_path),
-                    "--", str(plan_path), str(fbx_path), str(obj_path),
-                    str(parts_dir), str(manifest_path)
+                    blender,
+                    "--background",
+                    "--python",
+                    str(script_path),
+                    "--",
+                    str(plan_path),
+                    str(fbx_path),
+                    str(obj_path),
+                    str(parts_dir),
+                    str(manifest_path)
                 ]
-                creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+                creation_flags = getattr(
+                    subprocess, "CREATE_NO_WINDOW", 0
+                )
+
                 result = subprocess.run(
                     command,
                     capture_output=True,
@@ -1368,27 +1671,55 @@ print("ROBLOXZERO_EXPORT_OK")
                 )
 
             if result.returncode != 0 or not fbx_path.is_file():
-                detail = (result.stderr or result.stdout or "No Blender error details.")
+                detail = (
+                    result.stderr
+                    or result.stdout
+                    or "No Blender error details."
+                )
                 raise RuntimeError(detail[-3000:])
 
-            mesh_parts = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else []
+            mesh_parts = (
+                json.loads(
+                    manifest_path.read_text(encoding="utf-8")
+                )
+                if manifest_path.is_file()
+                else []
+            )
+
             if not mesh_parts:
-                raise RuntimeError("Blender exported no separate mesh components.")
+                raise RuntimeError(
+                    "Blender exported no separate mesh components."
+                )
+
             oversized = []
+
             for item in mesh_parts:
                 part_file = Path(item["path"])
+
                 if not part_file.is_file():
-                    raise RuntimeError("A component FBX was not created: " + str(part_file))
+                    raise RuntimeError(
+                        "A component FBX was not created: "
+                        + str(part_file)
+                    )
+
                 size = part_file.stat().st_size
                 item["size_bytes"] = size
+
                 if size > MAX_ROBLOX_UPLOAD_BYTES:
-                    oversized.append(f"{item['name']} ({size / (1024 * 1024):.2f} MB)")
+                    oversized.append(
+                        f"{item['name']} "
+                        f"({size / (1024 * 1024):.2f} MB)"
+                    )
+
             if oversized:
                 raise RuntimeError(
-                    "These individual mesh components exceed Roblox's 20 MB upload limit: "
+                    "These individual mesh components exceed "
+                    "Roblox's 20 MB upload limit: "
                     + ", ".join(oversized[:8])
-                    + ". They need mesh optimisation or subdivision in Blender before upload."
+                    + ". They need mesh optimisation or subdivision "
+                    "in Blender before upload."
                 )
+
             self.completed.emit({
                 "name": self.plan["name"],
                 "fbx": str(fbx_path),
@@ -1403,9 +1734,9 @@ print("ROBLOXZERO_EXPORT_OK")
                 f"Blender took longer than {BLENDER_TIMEOUT} seconds. "
                 "Try a smaller model."
             )
+
         except Exception as error:
             self.failed.emit(str(error))
-
 
 # ============================================================
 # MAIN APPLICATION
@@ -1928,7 +2259,9 @@ class RobloxZero(QMainWindow):
         layout.addWidget(info)
 
         cloud_title = QLabel("Roblox Open Cloud")
-        cloud_title.setStyleSheet("font-size: 18px; font-weight: bold; color: white; padding-top: 8px;")
+        cloud_title.setStyleSheet(
+            "font-size: 18px; font-weight: bold; color: white; padding-top: 8px;"
+        )
         layout.addWidget(cloud_title)
 
         cloud_note = QLabel(
@@ -1956,18 +2289,27 @@ class RobloxZero(QMainWindow):
         layout.addWidget(self.api_key_input)
 
         self.roblox_key_status = QLabel(
-            "An encrypted API key is saved." if load_api_key_encrypted() else "No API key saved yet."
+            "An encrypted API key is saved."
+            if load_api_key_encrypted()
+            else "No API key saved yet."
         )
         self.roblox_key_status.setStyleSheet("color: #999999;")
         layout.addWidget(self.roblox_key_status)
 
         save_row = QHBoxLayout()
+
         self.save_roblox_button = QPushButton("Save Roblox Connection")
-        self.save_roblox_button.clicked.connect(self.save_roblox_credentials)
+        self.save_roblox_button.clicked.connect(
+            self.save_roblox_credentials
+        )
         save_row.addWidget(self.save_roblox_button)
+
         self.clear_roblox_button = QPushButton("Forget API Key")
-        self.clear_roblox_button.clicked.connect(self.forget_roblox_api_key)
+        self.clear_roblox_button.clicked.connect(
+            self.forget_roblox_api_key
+        )
         save_row.addWidget(self.clear_roblox_button)
+
         layout.addLayout(save_row)
 
         layout.addStretch()
@@ -1977,29 +2319,52 @@ class RobloxZero(QMainWindow):
         try:
             user_id = self.creator_id_input.text().strip()
             save_creator_user_id(user_id)
+
             api_key = self.api_key_input.text().strip()
+
             if api_key:
                 save_api_key_encrypted(api_key)
                 self.api_key_input.clear()
             elif not load_api_key_encrypted():
-                raise ValueError("Paste your Roblox Open Cloud API key before saving.")
-            self.roblox_key_status.setText("Roblox connection settings saved securely.")
-            QMessageBox.information(
-                self, "Roblox connection saved",
-                "Your Creator User ID was saved. The API key is encrypted on this Windows computer."
+                raise ValueError(
+                    "Paste your Roblox Open Cloud API key before saving."
+                )
+
+            self.roblox_key_status.setText(
+                "Roblox connection settings saved securely."
             )
+
+            QMessageBox.information(
+                self,
+                "Roblox connection saved",
+                "Your Creator User ID was saved. The API key is encrypted "
+                "on this Windows computer."
+            )
+
         except Exception as error:
-            QMessageBox.warning(self, "Could not save Roblox connection", str(error))
+            QMessageBox.warning(
+                self, "Could not save Roblox connection", str(error)
+            )
 
     def forget_roblox_api_key(self):
         try:
             path = roblox_config_dir() / "roblox_api_key.bin"
+
             if path.exists():
                 path.unlink()
+
             self.roblox_key_status.setText("No API key saved.")
-            QMessageBox.information(self, "API key removed", "The locally saved encrypted API key was deleted.")
+
+            QMessageBox.information(
+                self,
+                "API key removed",
+                "The locally saved encrypted API key was deleted."
+            )
+
         except Exception as error:
-            QMessageBox.warning(self, "Could not remove API key", str(error))
+            QMessageBox.warning(
+                self, "Could not remove API key", str(error)
+            )
 
     # ========================================================
     # NAVIGATION
@@ -2080,12 +2445,19 @@ class RobloxZero(QMainWindow):
         if self._closing:
             return
 
-        if self.bridge_worker is not None and self.bridge_worker.isRunning():
+        if (
+            self.bridge_worker is not None
+            and self.bridge_worker.isRunning()
+        ):
             return
 
         self.bridge_worker = BridgeWorker()
-        self.bridge_worker.dataReady.connect(self.handle_studio_data)
-        self.bridge_worker.errorReady.connect(self.bridge_error)
+        self.bridge_worker.dataReady.connect(
+            self.handle_studio_data
+        )
+        self.bridge_worker.errorReady.connect(
+            self.bridge_error
+        )
         self.bridge_worker.start()
 
     def bridge_error(self, error):
@@ -2111,7 +2483,9 @@ class RobloxZero(QMainWindow):
         if not isinstance(studio, dict):
             studio = {}
 
-        self.studio_connected = bool(studio.get("connected", False))
+        self.studio_connected = bool(
+            studio.get("connected", False)
+        )
 
         if self.studio_connected:
             self.studio_status.setText("CONNECTED")
@@ -2181,7 +2555,10 @@ class RobloxZero(QMainWindow):
 
             command_id = item.get("command_id")
 
-            if not command_id or command_id in self.last_seen_result_ids:
+            if (
+                not command_id
+                or command_id in self.last_seen_result_ids
+            ):
                 continue
 
             self.last_seen_result_ids.add(command_id)
@@ -2202,7 +2579,9 @@ class RobloxZero(QMainWindow):
             if not isinstance(item, dict):
                 continue
 
-            name = item.get("Name", item.get("name", "Unknown"))
+            name = item.get(
+                "Name", item.get("name", "Unknown")
+            )
             class_name = item.get(
                 "ClassName",
                 item.get("class", item.get("class_name", "Unknown"))
@@ -2238,35 +2617,53 @@ class RobloxZero(QMainWindow):
 
         return "\n".join(lines)
 
-
     def capture_studio_view(self):
         if self._closing:
             return
 
         if self.worker is not None and self.worker.isRunning():
             QMessageBox.information(
-                self, "AI busy", "Wait for the current AI response to finish."
+                self,
+                "AI busy",
+                "Wait for the current AI response to finish."
             )
             return
 
         model = self.model_dropdown.currentText()
-        if model in ("", "Loading models...", "No models installed", "Ollama unavailable"):
-            QMessageBox.warning(self, "No AI model", "Select an installed vision model first.")
+
+        if model in (
+            "",
+            "Loading models...",
+            "No models installed",
+            "Ollama unavailable"
+        ):
+            QMessageBox.warning(
+                self,
+                "No AI model",
+                "Select an installed vision model first."
+            )
             return
 
         model_lower = model.lower()
-        if not any(marker in model_lower for marker in ("vl", "vision", "moondream")):
+
+        if not any(
+            marker in model_lower
+            for marker in ("vl", "vision", "moondream")
+        ):
             QMessageBox.warning(
                 self,
                 "Vision model required",
-                "Choose qwen3-vl:2b-instruct or moondream:latest in the model list."
+                "Choose qwen3-vl:2b-instruct or moondream:latest "
+                "in the model list."
             )
             return
 
         if os.name != "nt":
             QMessageBox.warning(
-                self, "Windows capture required",
-                "Studio window capture is currently implemented for Windows."
+                self,
+                "Windows capture required",
+                "Studio window capture is currently implemented "
+                "for Windows."
             )
             return
 
@@ -2274,18 +2671,30 @@ class RobloxZero(QMainWindow):
             user32 = ctypes.windll.user32
             found = []
 
-            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            @ctypes.WINFUNCTYPE(
+                ctypes.c_bool,
+                ctypes.c_void_p,
+                ctypes.c_void_p
+            )
             def enum_callback(hwnd, _):
                 if not user32.IsWindowVisible(hwnd):
                     return True
+
                 length = user32.GetWindowTextLengthW(hwnd)
+
                 if length <= 0:
                     return True
+
                 buffer = ctypes.create_unicode_buffer(length + 1)
-                user32.GetWindowTextW(hwnd, buffer, length + 1)
+                user32.GetWindowTextW(
+                    hwnd, buffer, length + 1
+                )
+
                 title = buffer.value
+
                 if "roblox studio" in title.lower():
                     found.append((hwnd, title))
+
                 return True
 
             user32.EnumWindows(enum_callback, 0)
@@ -2297,25 +2706,38 @@ class RobloxZero(QMainWindow):
                 )
 
             hwnd, window_title = found[0]
+
             screen = QGuiApplication.primaryScreen()
+
             if screen is None:
-                raise RuntimeError("Windows did not provide a screen capture device.")
+                raise RuntimeError(
+                    "Windows did not provide a screen capture device."
+                )
 
             pixmap = screen.grabWindow(int(hwnd))
+
             if pixmap.isNull():
                 raise RuntimeError(
-                    "The Studio window capture was empty. Make sure Studio is visible."
+                    "The Studio window capture was empty. "
+                    "Make sure Studio is visible."
                 )
 
             byte_array = QByteArray()
             buffer = QBuffer(byte_array)
             buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+
             if not pixmap.save(buffer, "JPEG", 82):
                 buffer.close()
-                raise RuntimeError("Could not encode the Studio screenshot.")
+                raise RuntimeError(
+                    "Could not encode the Studio screenshot."
+                )
+
             buffer.close()
 
-            image_data = base64.b64encode(bytes(byte_array)).decode("ascii")
+            image_data = base64.b64encode(
+                bytes(byte_array)
+            ).decode("ascii")
+
             instruction = (
                 "Inspect this live screenshot of my Roblox Studio window. "
                 "Describe what is visible in the 3D viewport, identify obvious "
@@ -2324,12 +2746,16 @@ class RobloxZero(QMainWindow):
                 "changed anything. Window title: " + window_title
             )
 
-            messages = [{"role": "system", "content": (
-                "You are RobloxZero's Roblox Studio visual inspector. "
-                "Analyse only the supplied screenshot. If the viewport is "
-                "hidden, covered, too small or unclear, say so. Give practical "
-                "observations and never invent object properties."
-            )}]
+            messages = [{
+                "role": "system",
+                "content": (
+                    "You are RobloxZero's Roblox Studio visual inspector. "
+                    "Analyse only the supplied screenshot. If the viewport is "
+                    "hidden, covered, too small or unclear, say so. Give practical "
+                    "observations and never invent object properties."
+                )
+            }]
+
             messages.append({
                 "role": "user",
                 "content": instruction,
@@ -2337,8 +2763,10 @@ class RobloxZero(QMainWindow):
             })
 
             self.vision_status.setText(
-                "Captured Roblox Studio. Sending screenshot to " + model + "..."
+                "Captured Roblox Studio. Sending screenshot to "
+                + model + "..."
             )
+
             self.capture_button.setEnabled(False)
             self.send_button.setEnabled(False)
             self.chat_input.setEnabled(False)
@@ -2348,27 +2776,42 @@ class RobloxZero(QMainWindow):
                 "Captured the Roblox Studio window. Analysing its viewport..."
             )
 
-            self.worker = OllamaWorker(model, messages, max_tokens=FAST_TOKENS)
-            self.worker.responseReady.connect(self.handle_vision_response)
-            self.worker.errorReady.connect(self.handle_vision_error)
-            self.worker.finished.connect(self.vision_worker_finished)
+            self.worker = OllamaWorker(
+                model, messages, max_tokens=FAST_TOKENS
+            )
+            self.worker.responseReady.connect(
+                self.handle_vision_response
+            )
+            self.worker.errorReady.connect(
+                self.handle_vision_error
+            )
+            self.worker.finished.connect(
+                self.vision_worker_finished
+            )
             self.worker.start()
 
         except Exception as error:
-            self.vision_status.setText("Vision capture failed: " + str(error))
+            self.vision_status.setText(
+                "Vision capture failed: " + str(error)
+            )
             self.chat_display.append(
                 "<br><b style='color:#ff5555'>Studio Vision</b><br>"
                 + html.escape(str(error))
             )
 
     def handle_vision_response(self, response):
-        safe_response = html.escape(response).replace("\n", "<br>")
+        safe_response = html.escape(response).replace(
+            "\n", "<br>"
+        )
+
         self.chat_display.append(
             "<br><b style='color:#ff4545'>RobloxZero Vision</b><br>"
             + safe_response
         )
+
         self.vision_status.setText(
-            "Vision analysis complete. Capture again to inspect an updated view."
+            "Vision analysis complete. Capture again to inspect "
+            "an updated view."
         )
 
     def handle_vision_error(self, error):
@@ -2376,7 +2819,10 @@ class RobloxZero(QMainWindow):
             "<br><b style='color:#ff5555'>Vision Error</b><br>"
             + html.escape(error)
         )
-        self.vision_status.setText("Vision analysis failed: " + str(error))
+
+        self.vision_status.setText(
+            "Vision analysis failed: " + str(error)
+        )
 
     def vision_worker_finished(self):
         self.capture_button.setEnabled(True)
@@ -2387,6 +2833,7 @@ class RobloxZero(QMainWindow):
     # ========================================================
     # STUDIO COMMAND RESULTS
     # ========================================================
+
 
     def show_command_result(self, result):
         status = result.get("status", "unknown")
@@ -3023,8 +3470,6 @@ class RobloxZero(QMainWindow):
 
             result["Angle"] = value
 
-        # FIX: AI sometimes returns Material: None.
-        # Remove missing/default materials instead of rejecting the build.
         if "Material" in result:
             material = result["Material"]
 
@@ -3150,16 +3595,20 @@ class RobloxZero(QMainWindow):
         if self.pending_blender_plan is not None:
             if self.blender_worker is not None and self.blender_worker.isRunning():
                 return
+
             answer = QMessageBox.question(
                 self,
                 "Generate 3D model",
                 "Create the approved model files with Blender?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
             )
+
             if answer != QMessageBox.StandardButton.Yes:
                 return
+
             self.approve_button.setEnabled(False)
             self.reject_button.setEnabled(False)
+
             self.blender_worker = BlenderWorker(self.pending_blender_plan)
             self.blender_worker.completed.connect(self.blender_completed)
             self.blender_worker.failed.connect(self.blender_failed)
@@ -3203,7 +3652,6 @@ class RobloxZero(QMainWindow):
 
         self.command_worker.start()
 
-
     def blender_completed(self, result):
         lines = [
             "Blender successfully generated the model.",
@@ -3212,6 +3660,7 @@ class RobloxZero(QMainWindow):
             "Separate upload components: " + str(len(result.get("mesh_parts", []))),
             "Combined FBX: " + str(result.get("fbx", "")),
         ]
+
         if result.get("obj"):
             lines.append("OBJ: " + str(result["obj"]))
 
@@ -3222,29 +3671,41 @@ class RobloxZero(QMainWindow):
             lines.append("Could not read saved API key: " + str(error))
 
         user_id = load_creator_user_id()
+
         if not api_key:
-            lines.append("\nNo Roblox API key is saved. Open Settings and save your Roblox Open Cloud key to upload these components.")
+            lines.append(
+                "\nNo Roblox API key is saved. Open Settings and save "
+                "your Roblox Open Cloud key to upload these components."
+            )
+
             self.chat_display.append(
                 "<br><b style='color:#55dd88'>RobloxZero Model Studio</b><br>"
                 + html.escape("\n".join(lines)).replace("\n", "<br>")
             )
+
             self.pending_blender_plan = None
             self.command_panel.hide()
             return
 
         if self.upload_worker is not None and self.upload_worker.isRunning():
             return
+
         self.chat_display.append(
             "<br><b style='color:#55dd88'>RobloxZero Model Studio</b><br>"
             + html.escape("\n".join(lines))
             + "<br>Starting automatic Roblox upload..."
         )
-        self.upload_worker = RobloxAssetUploadWorker(result, user_id, api_key)
+
+        self.upload_worker = RobloxAssetUploadWorker(
+            result, user_id, api_key
+        )
+
         self.upload_worker.progress.connect(self.roblox_upload_progress)
         self.upload_worker.completed.connect(self.roblox_upload_completed)
         self.upload_worker.failed.connect(self.roblox_upload_failed)
         self.upload_worker.finished.connect(self.roblox_upload_finished)
         self.upload_worker.start()
+
         self.pending_blender_plan = None
         self.command_panel.hide()
 
@@ -3257,15 +3718,22 @@ class RobloxZero(QMainWindow):
     def roblox_upload_completed(self, result):
         self.last_uploaded_assets = result
         assets = result.get("assets", [])
+
         lines = [
             "Roblox Open Cloud upload finished.",
             "Model: " + str(result.get("name", "Model")),
             "Uploaded components: " + str(len(assets)),
         ]
+
         for item in assets[:25]:
-            lines.append(f"{item.get('name', 'Part')}: {item.get('asset_id', '')}")
+            lines.append(
+                f"{item.get('name', 'Part')}: {item.get('asset_id', '')}"
+            )
+
         if len(assets) > 25:
-            lines.append(f"...and {len(assets) - 25} more components.")
+            lines.append(
+                f"...and {len(assets) - 25} more components."
+            )
 
         self.chat_display.append(
             "<br><b style='color:#55dd88'>Roblox Open Cloud</b><br>"
@@ -3279,7 +3747,6 @@ class RobloxZero(QMainWindow):
             )
             return
 
-        # This command is handled by the companion Studio Bridge update.
         command = {
             "action": "import_asset_group",
             "name": result.get("name", "RobloxZeroModel"),
@@ -3290,13 +3757,23 @@ class RobloxZero(QMainWindow):
                     "asset_id": str(item.get("asset_id", "")).strip(),
                     "name": str(item.get("name", "Part"))[:MAX_NAME_LENGTH],
                     "group": str(item.get("group", "Other"))[:MAX_NAME_LENGTH],
-                    "position": item.get("position", {"x": 0, "y": 0, "z": 0}),
-                    "rotation": item.get("rotation", {"x": 0, "y": 0, "z": 0})
+                    "position": item.get(
+                        "position",
+                        {"x": 0, "y": 0, "z": 0}
+                    ),
+                    "rotation": item.get(
+                        "rotation",
+                        {"x": 0, "y": 0, "z": 0}
+                    )
                 }
                 for item in assets
-                if isinstance(item, dict) and str(item.get("asset_id", "")).strip().isdigit()
+                if (
+                    isinstance(item, dict)
+                    and str(item.get("asset_id", "")).strip().isdigit()
+                )
             ]
         }
+
         if not command["assets"]:
             self.chat_display.append(
                 "<br><b style='color:#ff5555'>Studio Bridge</b><br>"
@@ -3304,15 +3781,22 @@ class RobloxZero(QMainWindow):
                 "The uploaded IDs are still saved in this session."
             )
             return
+
         self.chat_display.append(
             "<br><b style='color:#ff7777'>Studio Bridge</b><br>"
             "Sending the uploaded asset IDs to Studio for insertion and grouping..."
         )
-        if self.command_worker is not None and self.command_worker.isRunning():
+
+        if (
+            self.command_worker is not None
+            and self.command_worker.isRunning()
+        ):
             self.chat_display.append(
-                "<br>Another Studio command is still running. The asset IDs are saved in this session; reconnect and retry after it finishes."
+                "<br>Another Studio command is still running. "
+                "The asset IDs are saved in this session; reconnect and retry after it finishes."
             )
             return
+
         self.command_worker = CommandWorker(command)
         self.command_worker.commandReady.connect(self.command_queued)
         self.command_worker.errorReady.connect(self.command_error)
